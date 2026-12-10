@@ -16,7 +16,7 @@ env:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # ubuntu-latest is 26.04 now; Playwright 1.56 has no Chromium for it
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
