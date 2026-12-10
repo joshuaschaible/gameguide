@@ -117,7 +117,9 @@ const stub = (name) => `
   // The player closes the picker: both go back to the lobby.
   await friend.click('#lobby-start');
   await player.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
-  check('lobby start: friend waits for the player to pick', /pick their game/.test(await friend.textContent('#lobby-status')), await friend.textContent('#lobby-status'));
+  // The picker opens on the player's side first; the friend hears about it a moment later.
+  const waits = await friend.waitForFunction(() => /pick their game/.test(document.getElementById('lobby-status').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+  check('lobby start: friend waits for the player to pick', waits, await friend.textContent('#lobby-status'));
   await player.keyboard.press('Escape');
   const backToLobby = await friend.waitForFunction(() => window.__app.machines.lobby.state === 'open', null, { timeout: 5000 }).then(() => true, () => false);
   check('lobby: closing the picker goes back to the lobby for both', backToLobby && await player.evaluate(() => window.__app.machines.lobby.state) === 'open');
