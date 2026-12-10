@@ -8,6 +8,7 @@ Electron app. A player shares a game window; a friend watches over WebRTC (PeerJ
 - `app/renderer/app.js`: the page. Sharing, joining, drawing, connection recovery, stats.
 - `app/renderer/fsm.js`: tiny state machine helper (no dependencies; main, page and Node).
 - `app/renderer/session-machine.js`: the session phase machine (page).
+- `app/renderer/lobby-machine.js`: the lobby machine (page). Both people meet in a lobby, pick Player or Guide, and Start hands over to the session (player shares under a fresh code, guide joins it once the player says ready).
 - `app/machines.js`: main-process machines (updater, hide-drawings hotkey).
 - `docs/state-machines.md`: generated diagrams of every machine, plus the implicit state kept on purpose. Read it before touching lifecycle code.
 - `app/updater.js` + `app/swapscript.js`: self-update through GitHub Releases.
@@ -23,10 +24,10 @@ Electron app. A player shares a game window; a friend watches over WebRTC (PeerJ
 
 ## Inspect live state
 
-- Page (DevTools, Playwright `page.evaluate`): `window.__app.phase`, `window.__app.machines.session.snapshot()`.
+- Page (DevTools, Playwright `page.evaluate`): `window.__app.phase`, `window.__app.machines.session.snapshot()`, `window.__app.machines.lobby.state`, `window.__app.lobby` (members and roles).
 - Main (Playwright `electronApp.evaluate`): `global.__gg.machines.update.state`, `global.__gg.machines.drawings.state`, `global.__gg.toggleDrawings()`.
 - From the page to main: `await window.bridge.state()`.
-- Copy details (Connection panel) lists all three machines with their recent moves. The log has one line per move: `state: <machine> <from> -> <to> (<EVENT>)`.
+- Copy details (Connection panel) lists all four machines with their recent moves. The log has one line per move: `state: <machine> <from> -> <to> (<EVENT>)`.
 
 ## Tests
 

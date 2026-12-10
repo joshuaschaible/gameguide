@@ -12,6 +12,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FSM = require(path.join(root, 'app/renderer/fsm.js'));
 const { DRAWINGS, UPDATE } = require(path.join(root, 'app/machines.js'));
 const { SESSION } = require(path.join(root, 'app/renderer/session-machine.js'));
+const { LOBBY } = require(path.join(root, 'app/renderer/lobby-machine.js'));
 const OUT = path.join(root, 'docs/state-machines.md');
 
 const MACHINES = [
@@ -20,6 +21,12 @@ const MACHINES = [
     where: '`app/renderer/session-machine.js`, run by `app/renderer/app.js`',
     inspect: '`window.__app.phase`, `window.__app.machines.session.snapshot()`',
     drives: 'S.ended, S.relinking, the End button, the "+" invite button, the connection icon; `session.epoch` lets code that awaited something see that the session it worked for has ended.',
+  },
+  {
+    def: LOBBY,
+    where: '`app/renderer/lobby-machine.js`, run by `app/renderer/app.js` (lobby section)',
+    inspect: '`window.__app.machines.lobby.snapshot()`, `window.__app.lobby` (members, roles, code)',
+    drives: 'The lobby screen (title, role cards, Start button, invite box). The lobby creator owns the member list and roles and sends them to the guest on every change; START hands over to the session machine, LIVE closes the lobby once the session is live on this computer.',
   },
   {
     def: UPDATE,

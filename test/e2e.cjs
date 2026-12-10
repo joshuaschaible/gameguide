@@ -75,25 +75,18 @@ const stub = (name) => `
   const player = await mk('Joshua');
   const friend = await mk('Saturn');
 
-  await player.click('#go-share');
-  await player.waitForSelector('.picker:not(.loading) .pick:not(.skel)');
-  await player.hover('.pick:not(.skel)');
-  await player.waitForTimeout(250);
-  await player.screenshot({ path: '/tmp/claude-0/ui-picker.png' });
-  await player.click('.picker-gear[title="Stream quality"]');
-  await player.screenshot({ path: '/tmp/claude-0/ui-picker-quality.png' });
-  await player.click('.pick:not(.skel)');
-  await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('code').textContent), null, { timeout: 15000 });
-  const code = await player.textContent('#code');
-  await player.screenshot({ path: '/tmp/claude-0/ui-share-waiting.png' });
-  note('code', code);
-  check('player phase: host.waiting', await phase(player) === 'host.waiting');
-  check('invite + shown while waiting for a friend', await player.evaluate(() => !document.getElementById('invite-wrap').hidden));
-  await player.click('#invite-btn');
-  await player.waitForTimeout(200);
-  await player.screenshot({ path: '/tmp/claude-0/ui-share-invite.png', clip: { x: 500, y: 0, width: 700, height: 280 } });
-  await player.keyboard.press('Escape');
-  await player.click('#copy-code');
+  // --- lobby: player starts it, friend joins with the code, both pick roles, start together ---
+  await player.click('#go-lobby');
+  await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('lobby-code').textContent), null, { timeout: 15000 });
+  const code = await player.textContent('#lobby-code');
+  note('lobby code', code);
+  check('lobby phase: open', await player.evaluate(() => window.__app.machines.lobby.state) === 'open');
+  check('lobby shows the invite while only one person is in', await player.isVisible('#lobby-invite') && await player.isVisible('#lobby-share'));
+  check('lobby: Start is off while alone', await player.isDisabled('#lobby-start'));
+  await player.screenshot({ path: '/tmp/claude-0/ui-lobby-alone.png' });
+  await player.click('#lobby-share');
+  check('lobby share copies an invite with the code', (await player.evaluate(() => window.__copied || '')).includes(code), await player.evaluate(() => window.__copied));
+  await player.click('#lobby-copy-code');
   check('copy code copies the code', await player.evaluate(() => window.__copied) === code);
 
   // wrong code first
@@ -102,10 +95,41 @@ const stub = (name) => `
   await friend.click('#join-btn');
   await friend.waitForFunction(() => document.getElementById('join-status').classList.contains('bad'), null, { timeout: 15000 });
   const wrong = await friend.textContent('#join-status');
-  check('wrong code explains nobody is sharing', /No one is sharing/.test(wrong), wrong);
+  check('wrong code explains nobody is using it', /No one is using/.test(wrong), wrong);
 
   await friend.fill('#join-code', code.toLowerCase().slice(0, 3) + '-' + code.slice(3));
   await friend.click('#join-btn');
+  await friend.waitForSelector('#step-lobby:not([hidden])', { timeout: 20000 });
+  await player.waitForFunction(() => document.querySelectorAll('#lobby-members .lobby-member:not(.empty)').length === 2, null, { timeout: 10000 });
+  const members = (pg) => pg.evaluate(() => [...document.querySelectorAll('#lobby-members .lobby-member:not(.empty)')].map((m) => `${m.querySelector('.you-tag') ? 'you' : 'peer'}:${m.querySelector('.person-name').firstChild.textContent}`));
+  check('lobby: player sees both people', JSON.stringify(await members(player)) === JSON.stringify(['you:Joshua', 'peer:Saturn']), JSON.stringify(await members(player)));
+  check('lobby: friend sees both people', JSON.stringify(await members(friend)) === JSON.stringify(['you:Saturn', 'peer:Joshua']), JSON.stringify(await members(friend)));
+  check('lobby: invite hides once full', !(await player.isVisible('#lobby-invite')) && !(await friend.isVisible('#lobby-invite')));
+  await player.click('#role-player');
+  await friend.waitForFunction(() => document.getElementById('role-player').disabled, null, { timeout: 5000 });
+  check('lobby: a taken role is locked for the other person', await friend.isDisabled('#role-player') && /Joshua/.test(await friend.textContent('#role-player')));
+  check('lobby: Start still off until both have a role', await friend.isDisabled('#lobby-start') && await player.isDisabled('#lobby-start'));
+  await friend.click('#role-guide');
+  await player.waitForFunction(() => !document.getElementById('lobby-start').disabled, null, { timeout: 5000 });
+  await friend.waitForFunction(() => !document.getElementById('lobby-start').disabled, null, { timeout: 5000 });
+  await friend.screenshot({ path: '/tmp/claude-0/ui-lobby-ready.png' });
+  check('lobby: both can start once roles are set', true);
+  // The player closes the picker: both go back to the lobby.
+  await friend.click('#lobby-start');
+  await player.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
+  check('lobby start: friend waits for the player to pick', /pick their game/.test(await friend.textContent('#lobby-status')), await friend.textContent('#lobby-status'));
+  await player.keyboard.press('Escape');
+  const backToLobby = await friend.waitForFunction(() => window.__app.machines.lobby.state === 'open', null, { timeout: 5000 }).then(() => true, () => false);
+  check('lobby: closing the picker goes back to the lobby for both', backToLobby && await player.evaluate(() => window.__app.machines.lobby.state) === 'open');
+  // Start for real, this time from the player's side.
+  await player.click('#lobby-start');
+  await player.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
+  await player.hover('.pick:not(.skel)');
+  await player.waitForTimeout(250);
+  await player.screenshot({ path: '/tmp/claude-0/ui-picker.png' });
+  await player.click('.picker-gear[title="Stream quality"]');
+  await player.screenshot({ path: '/tmp/claude-0/ui-picker-quality.png' });
+  await player.click('.pick:not(.skel)');
   await friend.waitForSelector('#step-watch:not([hidden])', { timeout: 30000 });
   await friend.waitForFunction(() => document.getElementById('video').videoWidth > 0, null, { timeout: 15000 });
   const fv = await friend.evaluate(() => [document.getElementById('video').videoWidth, document.getElementById('video').videoHeight]);
@@ -113,6 +137,8 @@ const stub = (name) => `
   const ps0 = await player.textContent('#share-status');
   check('player status says connected', /Connected/.test(ps0), ps0);
   check('phases: player host.live, friend viewer.watching', await phase(player) === 'host.live' && await phase(friend) === 'viewer.watching');
+  await player.waitForTimeout(800);
+  check('lobby closes once the session is live (both sides)', await player.evaluate(() => window.__app.machines.lobby.state === 'idle' && !window.__app.lobby.peer) && await friend.evaluate(() => window.__app.machines.lobby.state === 'idle' && !window.__app.lobby.peer));
   await player.waitForTimeout(500);
   const chips = (pg) => pg.evaluate(() => [...document.querySelectorAll('#people-menu .person')].map((c) => `${c.querySelector('.you-tag') ? 'you' : 'peer'}:${c.querySelector('.person-name').firstChild.textContent}:${c.querySelector('.avatar img') ? 'photo' : c.querySelector('.avatar').textContent}`));
   const pc0 = await chips(player); const fc0 = await chips(friend);
@@ -530,21 +556,63 @@ const stub = (name) => `
   check('friend after end: no End button', await friend.evaluate(() => document.getElementById('end').hidden));
   check('phases after the player ends: both idle', await phase(player) === 'idle' && await phase(friend) === 'idle');
 
-  // reshare and rejoin works
-  await player.click('#go-share');
-  await player.click('.pick:not(.skel)');
-  await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('code').textContent), null, { timeout: 15000 });
-  const code2 = await player.textContent('#code');
-  await friend.fill('#join-code', `Join my session: https://x.github.io/gameguide/join/?code=${code2.toLowerCase()} or type ${code2}`);
+  // a new lobby from the invite text works (and the roles start fresh)
+  await player.click('#go-lobby');
+  await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('lobby-code').textContent), null, { timeout: 15000 });
+  const code2 = await player.textContent('#lobby-code');
+  await friend.fill('#join-code', `Join my lobby: https://x.github.io/gameguide/join/?code=${code2.toLowerCase()} or type ${code2}`);
   check('pasting a whole invite extracts the code', await friend.inputValue('#join-code') === code2);
   await friend.screenshot({ path: '/tmp/claude-0/ui-join-otp.png' });
   await friend.click('#join-btn');
-  check('reshare + rejoin works', await friend.waitForFunction(() => document.getElementById('video').videoWidth > 0, null, { timeout: 30000 }).then(() => true, () => false), code2);
+  await friend.waitForSelector('#step-lobby:not([hidden])', { timeout: 20000 });
+  // roles the other way round this time: the friend plays
+  await friend.click('#role-player');
+  await player.waitForFunction(() => document.getElementById('role-player').disabled, null, { timeout: 5000 });
+  await player.click('#role-guide');
+  await player.waitForFunction(() => !document.getElementById('lobby-start').disabled, null, { timeout: 5000 });
+  await player.click('#lobby-start');
+  await friend.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
+  await friend.click('.pick:not(.skel)');
+  const swapped = await player.waitForFunction(() => document.getElementById('video').videoWidth > 0 && !document.getElementById('step-watch').hidden, null, { timeout: 30000 }).then(() => true, () => false);
+  check('new lobby + swapped roles works', swapped && await phase(player) === 'viewer.watching' && await phase(friend) === 'host.live', code2);
+  // back to the usual roles for the rest: Joshua plays, Saturn guides
+  await player.click('#end'); await player.click('#end-yes');
+  await friend.waitForFunction(() => /left/.test(document.getElementById('share-status').textContent), null, { timeout: 15000 });
+  await friend.click('#end'); await friend.click('#end-yes');
+  await player.click('#go-lobby');
+  await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('lobby-code').textContent), null, { timeout: 15000 });
+  await friend.click('#go-join');
+  await friend.fill('#join-code', await player.textContent('#lobby-code'));
+  await friend.click('#join-btn');
+  await friend.waitForSelector('#step-lobby:not([hidden])', { timeout: 20000 });
+  // The friend leaves the lobby: the player sees it and the invite comes back.
+  await friend.click('#lobby-leave');
+  const leftLobby = await player.waitForFunction(() => document.querySelectorAll('#lobby-members .lobby-member:not(.empty)').length === 1, null, { timeout: 5000 }).then(() => true, () => false);
+  check('lobby: someone leaving shows right away, invite comes back', leftLobby && await player.isVisible('#lobby-invite'));
+  await friend.click('#go-join');
+  await friend.fill('#join-code', await player.textContent('#lobby-code'));
+  await friend.click('#join-btn');
+  await friend.waitForSelector('#step-lobby:not([hidden])', { timeout: 20000 });
+  await player.click('#role-player');
+  await friend.waitForFunction(() => document.getElementById('role-player').disabled, null, { timeout: 5000 });
+  await friend.click('#role-guide');
+  await friend.waitForFunction(() => !document.getElementById('lobby-start').disabled, null, { timeout: 5000 });
+  await friend.click('#lobby-start');
+  await player.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
+  await player.click('.pick:not(.skel)');
+  check('reshare + rejoin works', await friend.waitForFunction(() => document.getElementById('video').videoWidth > 0, null, { timeout: 30000 }).then(() => true, () => false));
   // friend ends -> player waits again
   await friend.click('#end'); await friend.click('#end-yes');
   const left = await player.waitForFunction(() => /left/.test(document.getElementById('share-status').textContent), null, { timeout: 15000 }).then(() => true, () => false);
   check('friend leaves: player waits for someone new', left && await player.evaluate(() => !document.getElementById('invite-wrap').hidden && !document.getElementById('end').hidden), await player.textContent('#share-status'));
   check('friend leaves: phases host.waiting / idle', await phase(player) === 'host.waiting' && await phase(friend) === 'idle');
+  check('friend leaves: the invite card is back on the share screen', await player.isVisible('#copy-invite'));
+  // A session code (the "+" invite, or an invite from an older version) still works in Join.
+  const sessCode = await player.evaluate(() => window.__app.code);
+  await friend.click('#go-join');
+  await friend.fill('#join-code', sessCode);
+  await friend.click('#join-btn');
+  check('a session code still joins directly', await friend.waitForFunction(() => document.getElementById('video').videoWidth > 0 && !document.getElementById('step-watch').hidden, null, { timeout: 30000 }).then(() => true, () => false), sessCode);
 
   // Expected noise: the wrong-code lookup and torn-down test connections.
   const real = errors.filter((e) => !/PeerJS|WebSocket|Refused to connect to 'data:/.test(e));

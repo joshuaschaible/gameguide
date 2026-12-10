@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { createMachine, validate, edges } = require('../../app/renderer/fsm.js');
 const { DRAWINGS, UPDATE } = require('../../app/machines.js');
 const { SESSION } = require('../../app/renderer/session-machine.js');
+const { LOBBY } = require('../../app/renderer/lobby-machine.js');
 
 const run = (def, events) => {
   const m = createMachine(def);
@@ -16,7 +17,7 @@ const run = (def, events) => {
 };
 
 test('every definition is valid and every state is reachable', () => {
-  for (const def of [DRAWINGS, UPDATE, SESSION]) {
+  for (const def of [DRAWINGS, UPDATE, SESSION, LOBBY]) {
     validate(def);
     const reach = new Set([def.initial]);
     let grew = true;
@@ -156,4 +157,26 @@ test('session: events from the other role are ignored', () => {
   assert.equal(m.send('RELINK'), false);
   const v = run(SESSION, ['JOIN']);
   assert.equal(v.send('VIEWER_FOUND'), false);
+});
+
+// ---- lobby (page) ----
+test('lobby: create, start, then live closes it', () => {
+  const m = run(LOBBY, ['CREATE', 'OPENED', 'START', 'LIVE']);
+  assert.equal(m.state, 'idle');
+  assert.equal(m.epoch, 1);
+});
+
+test('lobby: the player closing the picker goes back to the lobby', () => {
+  const m = run(LOBBY, ['JOIN', 'JOINED', 'START', 'CANCEL']);
+  assert.equal(m.state, 'open');
+  assert.equal(m.send('LIVE'), false, 'only a started lobby can go live');
+});
+
+test('lobby: no start before it is open, leaving works from anywhere', () => {
+  for (const path of [['CREATE'], ['JOIN'], ['CREATE', 'OPENED'], ['CREATE', 'OPENED', 'START']]) {
+    const m = run(LOBBY, path);
+    assert.equal(path.length > 1 || m.send('START') === false, true);
+    m.send('RESET');
+    assert.equal(m.state, 'idle');
+  }
 });

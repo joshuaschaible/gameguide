@@ -157,6 +157,29 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .card span { color: var(--muted); line-height: 1.45; font-size: 14px; }
 .card .card-icon { font-size: 28px; }
 
+/* ---------- lobby ---------- */
+.lobby-invite { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; background: var(--bg-2); border-radius: 8px; padding: 16px 18px; margin-bottom: 24px; }
+.lobby-invite[hidden] { display: none; }
+.lobby-invite-label, .lobby-label { color: var(--muted); text-transform: uppercase; letter-spacing: .02em; font-size: 12px; font-weight: 700; margin: 0 0 8px; }
+.lobby-invite-actions { display: flex; gap: 8px; align-items: center; }
+.lobby-count { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.lobby-roles { margin-bottom: 24px; }
+.role-card { position: relative; border: 2px solid transparent; }
+.role-card .role-top { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+.role-card .role-who { display: inline-flex; align-items: center; gap: 6px; color: var(--text-strong); font-weight: 600; }
+.role-card .role-state { font-size: 13px; font-weight: 600; color: var(--muted); margin-top: 4px; }
+.role-card.mine { border-color: var(--accent); background: var(--accent-soft); }
+.role-card.mine .role-state { color: var(--accent); }
+.role-card.taken:disabled { opacity: 1; cursor: default; }
+.role-card.taken:hover { background: var(--bg-2); }
+.lobby-members { display: flex; flex-direction: column; gap: 8px; }
+.lobby-member { display: flex; align-items: center; gap: 10px; background: var(--bg-2); border-radius: 8px; padding: 10px 12px; }
+.lobby-member .person-name { font-weight: 600; color: var(--text-strong); display: flex; align-items: center; gap: 6px; }
+.lobby-member .person-role { color: var(--muted); font-size: 13px; }
+.lobby-member.empty { background: transparent; border: 2px dashed var(--line); color: var(--muted); font-size: 14px; }
+.lobby-member.empty .slot { width: 32px; height: 32px; border-radius: 50%; border: 2px dashed var(--line); }
+.lobby-foot { justify-content: space-between; }
+
 .source-picker { display: block; }
 .src-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 18px 0 8px; }
 .src-group strong { font-size: 12px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); }
@@ -641,3 +664,7 @@ dialog.confirm .note { margin: 0; }
 .viewer-left .popover { left: 0; right: auto; }
 /* streamer: preview toggle sits right after the source button */
 #share-tools { gap: 4px; }
+
+/* Sharing that started from the lobby: the friend is already on their way, nothing to invite. */
+.share-view.from-lobby .invite-card .hero-btn, .share-view.from-lobby .code-line { display: none; }
+.share-view.from-lobby .invite-card h1 { margin: 0; }

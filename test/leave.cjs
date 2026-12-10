@@ -75,13 +75,27 @@ const { check } = rep;
     await p.goto('http://127.0.0.1:8123/index.html');
     return p;
   };
+  // Lobby first: player starts it, friend joins, Player / Guide, Start, pick the game.
   const join = async (player, friend) => {
-    await player.click('#go-share'); await player.waitForSelector('.picker:not(.loading) .pick:not(.skel)'); await player.click('.pick:not(.skel)');
-    await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('code').textContent), null, { timeout: 15000 });
-    const code = await player.textContent('#code');
+    await player.click('#go-lobby');
+    await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('lobby-code').textContent), null, { timeout: 15000 });
+    const code = await player.textContent('#lobby-code');
     await friend.click('#go-join'); await friend.fill('#join-code', code); await friend.click('#join-btn');
+    await friend.waitForSelector('#step-lobby:not([hidden])', { timeout: 20000 });
+    await player.click('#role-player');
+    await friend.waitForFunction(() => document.getElementById('role-player').disabled, null, { timeout: 5000 });
+    await friend.click('#role-guide');
+    await player.waitForFunction(() => !document.getElementById('lobby-start').disabled, null, { timeout: 5000 });
+    await player.click('#lobby-start');
+    await player.waitForSelector('#source-dialog[open] .picker:not(.loading) .pick:not(.skel)', { timeout: 10000 });
+    await player.click('.pick:not(.skel)');
     await friend.waitForSelector('#step-watch:not([hidden])', { timeout: 30000 });
     await player.waitForFunction(() => window.__app.peerProfile && window.__app.peerHb, null, { timeout: 15000 });
+  };
+  // Sharing without a lobby (what resuming after an update does).
+  const shareSolo = async (player) => {
+    await player.evaluate(() => window.__app.pickSource());
+    await player.waitForSelector('.picker:not(.loading) .pick:not(.skel)'); await player.click('.pick:not(.skel)');
   };
   const people = (p) => p.evaluate(() => document.querySelectorAll('#chips .avatar').length);
 
@@ -128,7 +142,7 @@ const { check } = rep;
   {
     const player = await mk('Joshua');
     await player.evaluate(() => { window.__slowCapture = 1500; });
-    await player.click('#go-share'); await player.waitForSelector('.picker:not(.loading) .pick:not(.skel)'); await player.click('.pick:not(.skel)');
+    await shareSolo(player);
     await player.waitForTimeout(300);
     const mid = await player.evaluate(() => ({ phase: window.__app.phase, end: !document.getElementById('end').hidden }));
     check('C: End is offered while the capture starts', mid.phase === 'host.capturing' && mid.end, JSON.stringify(mid));
@@ -142,7 +156,7 @@ const { check } = rep;
     }));
     check('C: nothing keeps running after End', after.phase === 'idle' && !after.overlayOpen && after.liveTracks === 0 && after.home, JSON.stringify(after));
     await player.evaluate(() => { window.__slowCapture = 0; });
-    await player.click('#go-share'); await player.waitForSelector('.picker:not(.loading) .pick:not(.skel)'); await player.click('.pick:not(.skel)');
+    await shareSolo(player);
     const ok = await player.waitForFunction(() => /^[A-Z0-9]{6}$/.test(document.getElementById('code').textContent), null, { timeout: 15000 }).then(() => true, () => false);
     check('C: sharing again right after works', ok && await player.evaluate(() => window.__app.phase === 'host.waiting' && window.__overlayOpen === true));
     await player.context().close();

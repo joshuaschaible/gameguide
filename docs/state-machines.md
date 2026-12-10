@@ -81,6 +81,35 @@ stateDiagram-v2
 | `viewer.relinking` | Drawing link dropped; rebuilding it while the video keeps playing. | RELINK → viewer.relinking<br>VIDEO → viewer.relinking<br>RELINKED → viewer.watching (if …)<br>RELINKED → viewer.awaitingVideo |
 | `viewer.rejoining` | Waiting a moment, then joining again with the same code (video stayed down, or the player is updating). | (only the moves allowed from every state) |
 
+## lobby
+
+The lobby before a session: who is in, who plays and who guides.
+
+- **Lives in:** `app/renderer/lobby-machine.js`, run by `app/renderer/app.js` (lobby section)
+- **Drives:** The lobby screen (title, role cards, Start button, invite box). The lobby creator owns the member list and roles and sends them to the guest on every change; START hands over to the session machine, LIVE closes the lobby once the session is live on this computer.
+- **Inspect:** `window.__app.machines.lobby.snapshot()`, `window.__app.lobby` (members, roles, code)
+- **From every state:** `RESET` → `idle`
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> opening: CREATE
+  idle --> joining: JOIN
+  opening --> open: OPENED
+  joining --> open: JOINED
+  open --> starting: START
+  starting --> open: CANCEL
+  starting --> idle: LIVE
+```
+
+| State | Meaning | Moves |
+|---|---|---|
+| `idle` | No lobby: home, name or join screen, or a session is running. | CREATE → opening<br>JOIN → joining |
+| `opening` | Getting a lobby code from the pairing service (keeps retrying while offline). | OPENED → open |
+| `joining` | Looking up the code and connecting to the lobby. An unknown code falls back to joining a session directly (old invites). | JOINED → open |
+| `open` | In the lobby: see who is in, pick roles, copy the invite. Start needs one player and one guide. | START → starting |
+| `starting` | Start pressed: the player picks a game and starts sharing, the guide joins once the player is ready. | CANCEL → open<br>LIVE → idle |
+
 ## update
 
 Self-update through GitHub Releases (check, download, unpack, restart).
