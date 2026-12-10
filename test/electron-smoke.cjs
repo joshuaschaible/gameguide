@@ -105,7 +105,8 @@ const { check, skip, note } = r;
   await win.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
 
   // ---- share: one source listing, pick a screen, real capture through our display-media handler ----
-  await win.click('#go-share');
+  check('home offers Start a lobby', await win.isVisible('#go-lobby'));
+  await win.evaluate(() => window.__app.pickSource()); // sharing without a lobby (what resuming after an update does)
   const listed = await win.waitForSelector('.picker:not(.loading), .picker-none', { timeout: 20000 }).then(() => true, () => false);
   const listLine = (await appLog(/sources: \d/)).slice(-1)[0] || '';
   note('source listing', listLine || 'no reply');

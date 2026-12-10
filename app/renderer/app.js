@@ -98,7 +98,7 @@
   }
 
   // ---------- views ----------
-  const STEPS = ['step-name', 'step-role', 'step-share', 'step-join', 'step-watch'];
+  const STEPS = ['step-name', 'step-role', 'step-lobby', 'step-share', 'step-join', 'step-watch'];
   function show(id) {
     for (const s of STEPS) $(s).hidden = s !== id;
     $('end').hidden = S.ended;
@@ -202,6 +202,7 @@
     const el = $('step-share');
     el.classList.toggle('live', !!live);
     el.classList.toggle('waiting', !live);
+    if (live) el.classList.remove('from-lobby'); // if they leave later, the invite card is back
     document.body.classList.toggle('share-live', !!live);
     renderLiveCard();
   }
@@ -408,6 +409,7 @@
 
   function endSession(note) {
     S.awaitReturn = null;
+    leaveLobby();
     try { localStorage.removeItem('app.resume'); } catch { /* ignore */ }
     log(`session ended${note ? `: ${note}` : ''}`);
     teardown();
@@ -464,7 +466,7 @@
     const t = err && err.type;
     switch (t) {
       case 'peer-unavailable':
-        return `No one is sharing with that code right now. Check the code, and make sure your friend still has ${NAME} open on the code screen.`;
+        return `No one is using that code right now. Check the code, and make sure your friend still has ${NAME} open in the lobby.`;
       case 'network':
       case 'server-error':
       case 'socket-error':
@@ -1140,7 +1142,10 @@
     show('step-share');
     setCodeBoxes('');
     $('copy-code').disabled = true; $('copy-invite').disabled = true;
-    $('share-title').textContent = 'Invite your friend';
+    // From the lobby the friend is already on their way: no invite to send.
+    const fromLobby = opts && opts.lobby;
+    $('step-share').classList.toggle('from-lobby', !!fromLobby);
+    $('share-title').textContent = fromLobby ? `Connecting to ${fromLobby}…` : 'Invite your friend';
     setShareLive(false);
     setStatus($('share-status'), 'Starting capture…', 'busy');
     try {
@@ -1257,13 +1262,17 @@
   // One picker for both: starting to share, and switching mid-stream.
   let pickerMode = 'start';
   async function openSourceDialog(mode) {
-    if (mode === 'start' || mode === 'switch') pickerMode = mode;
+    if (mode === 'start' || mode === 'switch' || mode === 'lobby') pickerMode = mode;
     const dlg = $('source-dialog');
     // Fresh open: skeleton (never stale thumbnails from last time). Refresh inside: keep layout.
     if (!dlg.open) { $('dialog-sources').innerHTML = ''; dlg.showModal(); }
     const r = await renderSources($('dialog-sources'), (src) => {
+      const picked = pickerMode;
+      if (picked === 'lobby') L.picking = false; // picked, not cancelled (see the dialog's close listener)
       dlg.close();
-      if (pickerMode === 'start') startSharing(src); else switchSource(src);
+      if (picked === 'start') startSharing(src);
+      else if (picked === 'lobby') lobbyPicked(src);
+      else switchSource(src);
     }, { onRefresh: () => openSourceDialog(), onCancel: () => dlg.close() });
     $('perm').hidden = !(r && r.permProblem);
   }
@@ -1631,6 +1640,7 @@
     $('q-hint').textContent = '';
     session.send('VIEWER_GONE'); // after S.conn/S.peerProfile are cleared, so "+ invite" comes back
     if (S.ended) return;
+    $('step-share').classList.remove('from-lobby');
     $('share-title').textContent = 'Invite your friend';
     setShareLive(false);
     if (S.peerUpdating) {
@@ -1799,14 +1809,26 @@
         teardown();
         S.role = 'join';
         session.send('REJOIN');
-        show('step-join');
-        $('join-code').value = code;
-        setStatus($('join-status'), `Waiting for ${who} to come back (updating)…`, 'busy');
+        if (opts && opts.lobby) {
+          // Started from the lobby: stay on the lobby screen while the player's code comes up.
+          if (!lobby.is('starting')) return;
+        } else {
+          show('step-join');
+          $('join-code').value = code;
+          setStatus($('join-status'), `Waiting for ${who} to come back (updating)…`, 'busy');
+        }
         later(4000, () => { if (session.is('viewer.rejoining')) joinFriend(code, opts); });
         return;
       }
       log(`join failed: ${text}`);
       teardown();
+      if (opts && opts.lobby && lobby.is('starting')) {
+        // Back to the lobby (for both), with the reason.
+        lobbyCancel();
+        show('step-lobby');
+        lobbyNote(text, 'bad');
+        return;
+      }
       $('join-btn').disabled = false;
       show('step-join');
       setStatus($('join-status'), text, 'bad');
@@ -1816,6 +1838,7 @@
     const playerEnded = () => {
       log('player ended the connection');
       teardown();
+      if (lobby.is('starting')) { show('step-lobby'); return; } // the player went back to the lobby
       $('join-btn').disabled = false;
       show('step-join');
       setStatus($('join-status'), `${S.friend || 'Your friend'} ended the session.`, '');
@@ -2454,6 +2477,468 @@
   });
 
   // =====================================================================
+  // LOBBY: both people meet here first, pick roles, then start together
+  // =====================================================================
+  // app/renderer/lobby-machine.js has the phases. The lobby creator's code is
+  // their address on the pairing service under its own prefix, so a lobby code
+  // never collides with a session code. The creator keeps the list of who is in
+  // and who has which role (L.members) and sends all of it to the other side on
+  // every change, so both screens always draw the same thing.
+  // Start hands over to the normal session: the player shares under a fresh
+  // session code (L.go.code), says "ready" over the lobby link once that code
+  // is live, and the guide joins it. Once this computer's session is live the
+  // lobby closes. Lobby timers are L.timers (teardown() leaves them alone,
+  // because starting a session tears the old one down while the lobby waits).
+  const LOBBY_PREFIX = `${BRAND.id}-lobby-v1-`;
+  const LOBBY_MAX = 2; // one player + one guide: the video path is one-to-one
+  const ROLES = { player: 'Player', guide: 'Guide' };
+  const lobby = window.FSM.createMachine(window.LobbyMachine.LOBBY, { log });
+  S.machines.lobby = lobby;
+  const L = {
+    peer: null, code: null, host: false, me: null, members: [],
+    conns: new Map(), conn: null, heard: new Map(), go: null,
+    picking: false, readySent: false, doneByPeer: false, note: null, timers: [], ping: null,
+  };
+  S.lobby = L; // window.__app.lobby for tests and agents
+  function lobbyLater(ms, fn) { const t = setTimeout(fn, ms); L.timers.push(t); return t; }
+  lobby.subscribe(() => { L.note = null; renderLobby(); });
+
+  const lobbyHello = () => ({ t: 'lobby-hi', name: S.name, avatar: S.avatar });
+  const memberOf = (id) => L.members.find((m) => m.id === id);
+  const holderOf = (role) => L.members.find((m) => m.role === role);
+  const myRole = () => { const m = memberOf(L.me); return m ? m.role : null; };
+  const canStart = () => L.members.length === LOBBY_MAX && !!holderOf('player') && !!holderOf('guide');
+  function lobbySend(conn, msg) { try { if (conn && conn.open) conn.send(msg); } catch { /* ignore */ } }
+  // To everyone else in the lobby (the creator sends to each guest; a guest to the creator).
+  function lobbyToOthers(msg) {
+    if (L.host) for (const c of L.conns.values()) lobbySend(c, msg);
+    else lobbySend(L.conn, msg);
+  }
+  function lobbyNote(text, kind) { L.note = text ? { text, kind: kind || '' } : null; renderLobby(); }
+
+  // ---- the creator's side ----
+  function createLobby(attempt) {
+    if (!attempt) {
+      leaveLobby();
+      teardown();
+      S.role = null;
+      $('role-note').hidden = true;
+      L.host = true;
+      L.me = 'host';
+      L.members = [{ id: 'host', name: S.name, avatar: S.avatar, role: null }];
+      lobby.send('CREATE');
+      show('step-lobby');
+      startLobbyPing();
+    }
+    if (!lobby.is('opening')) return;
+    L.code = makeCode();
+    log(`opening lobby (attempt ${attempt + 1})`);
+    const peer = new window.Peer(LOBBY_PREFIX + L.code.toLowerCase(), peerOptions());
+    L.peer = peer;
+    renderLobby();
+    peer.on('open', () => {
+      if (L.peer !== peer) return;
+      if (lobby.is('opening')) { log('lobby open'); lobby.send('OPENED'); }
+    });
+    peer.on('connection', (conn) => onLobbyGuest(conn));
+    peer.on('disconnected', () => {
+      // Guests already in keep their direct link; reconnect so new ones can find us.
+      lobbyLater(2000, () => { if (L.peer === peer && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch { /* ignore */ } } });
+    });
+    peer.on('error', (err) => {
+      if (L.peer !== peer) return;
+      log(`lobby peer error: ${err.type} ${err.message || ''}`);
+      if (!lobby.is('opening')) return; // in the lobby: the links are direct, the pairing service only finds new guests
+      if (err.type === 'unavailable-id' && attempt < 17) { peer.destroy(); createLobby(attempt + 1); return; }
+      lobbyNote(`${friendlyPeerError(err)} Retrying…`, 'bad');
+      lobbyLater(4000, () => { if (L.peer === peer) { peer.destroy(); createLobby(attempt + 1); } });
+    });
+  }
+  function onLobbyGuest(conn) {
+    conn.on('open', () => {
+      if (!L.host || !L.peer) { try { conn.close(); } catch { /* ignore */ } return; }
+      if (!lobby.is('open') || L.conns.size >= LOBBY_MAX - 1) {
+        log('lobby is full, turned someone away');
+        lobbySend(conn, { t: 'lobby-full' });
+        setTimeout(() => { try { conn.close(); } catch { /* ignore */ } }, 300);
+        return;
+      }
+      L.conns.set(conn.peer, conn);
+      L.heard.set(conn.peer, Date.now());
+    });
+    conn.on('data', (m) => {
+      if (!m || typeof m !== 'object' || L.conns.get(conn.peer) !== conn) return;
+      L.heard.set(conn.peer, Date.now());
+      const id = conn.peer;
+      if (m.t === 'lobby-hi') {
+        const name = String(m.name || '').slice(0, 24) || 'Friend';
+        const old = memberOf(id);
+        if (old) { old.name = name; old.avatar = window.Profile.sanitize(m.avatar); } else {
+          L.members.push({ id, name, avatar: window.Profile.sanitize(m.avatar), role: null });
+          log(`${name} joined the lobby`);
+        }
+        sendLobbyState();
+      } else if (m.t === 'lobby-role') setRole(id, m.role);
+      else if (m.t === 'lobby-start') requestStart();
+      else if (m.t === 'lobby-cancel') cancelStart();
+      else if (m.t === 'lobby-ready') guideJoin();
+      else if (m.t === 'lobby-done') L.doneByPeer = true;
+      else if (m.t === 'lobby-bye') dropGuest(id);
+    });
+    conn.on('close', () => { if (L.conns.get(conn.peer) === conn) dropGuest(conn.peer); });
+    conn.on('error', (e) => log(`lobby link error: ${e && e.type}`));
+  }
+  function sendLobbyState() {
+    for (const [id, c] of L.conns) lobbySend(c, { t: 'lobby-state', you: id, code: L.code, members: L.members, go: L.go });
+    renderLobby();
+  }
+  function setRole(id, role) {
+    if (!lobby.is('open')) return;
+    const m = memberOf(id);
+    if (!m) return;
+    const want = Object.prototype.hasOwnProperty.call(ROLES, role) ? role : null;
+    const holder = want && holderOf(want);
+    if (holder && holder.id !== id) return; // taken: first one wins
+    m.role = want;
+    log(`lobby: ${id === L.me ? 'you' : m.name} ${want ? `picked ${want}` : 'cleared their role'}`);
+    sendLobbyState();
+  }
+  function requestStart() {
+    if (!lobby.is('open') || !canStart()) return;
+    L.go = { code: makeCode() };
+    L.readySent = false;
+    lobby.send('START');
+    sendLobbyState();
+    onGo();
+  }
+  function cancelStart() {
+    if (!lobby.is('starting')) return;
+    L.go = null;
+    lobby.send('CANCEL');
+    sendLobbyState();
+    afterCancel();
+  }
+  function dropGuest(id) {
+    const m = memberOf(id);
+    const c = L.conns.get(id);
+    L.conns.delete(id);
+    L.heard.delete(id);
+    L.members = L.members.filter((x) => x.id !== id);
+    try { if (c) c.close(); } catch { /* ignore */ }
+    if (L.doneByPeer && lobby.is('starting')) { finishLobby(); return; } // they went on to the session
+    if (m) { log(`${m.name} left the lobby`); toastLobby(`${m.name} left the lobby.`); }
+    if (lobby.is('starting')) { L.go = null; lobby.send('CANCEL'); afterCancel(); }
+    sendLobbyState();
+  }
+
+  // ---- the guest's side ----
+  function joinLobby(raw) {
+    const code = normalizeCode(raw);
+    if (code.length !== 6) {
+      setStatus($('join-status'), 'Codes are 6 letters and numbers. Check the code and try again.', 'bad');
+      return;
+    }
+    leaveLobby();
+    teardown();
+    S.role = null;
+    L.host = false;
+    L.code = code;
+    lobby.send('JOIN');
+    $('join-btn').disabled = true;
+    setStatus($('join-status'), 'Looking for the lobby…', 'busy');
+    log('looking up lobby code');
+    const peer = new window.Peer(peerOptions());
+    L.peer = peer;
+    let looked = false;
+    peer.on('open', () => {
+      if (L.peer !== peer || looked) return;
+      looked = true;
+      const conn = peer.connect(LOBBY_PREFIX + code.toLowerCase(), { reliable: true, serialization: 'json', metadata: { name: S.name } });
+      L.conn = conn;
+      conn.on('open', () => { if (L.conn !== conn) return; L.heard.set('host', Date.now()); lobbySend(conn, lobbyHello()); startLobbyPing(); });
+      conn.on('data', (m) => { if (L.conn === conn) guestLobbyData(m); });
+      conn.on('close', () => { if (L.conn === conn) hostGone(); });
+      conn.on('error', (e) => log(`lobby link error: ${e && e.type}`));
+      lobbyLater(25000, () => { if (L.conn === conn && lobby.is('joining')) failLobbyJoin('Found the lobby, but couldn\'t connect. Try again. If it keeps failing, open Settings > Advanced and turn on "Always use the backup connection" on both computers.'); });
+    });
+    peer.on('disconnected', () => {
+      lobbyLater(2000, () => { if (L.peer === peer && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch { /* ignore */ } } });
+    });
+    peer.on('error', (err) => {
+      if (L.peer !== peer) return;
+      log(`lobby guest error: ${err.type} ${err.message || ''}`);
+      if (!lobby.is('joining')) return; // already in: signaling hiccups don't matter
+      if (err.type === 'peer-unavailable') {
+        // Not a lobby. It can still be a session code: an invite from an older
+        // version, or the "+" invite of a session that's already running.
+        log('no lobby with that code, trying it as a session code');
+        leaveLobby();
+        joinFriend(code);
+        return;
+      }
+      failLobbyJoin(friendlyPeerError(err));
+    });
+  }
+  function guestLobbyData(m) {
+    if (!m || typeof m !== 'object') return;
+    L.heard.set('host', Date.now());
+    if (m.t === 'lobby-state') {
+      L.me = String(m.you || '');
+      L.members = (Array.isArray(m.members) ? m.members : []).slice(0, LOBBY_MAX).map((x) => ({
+        id: String(x.id || ''), name: String(x.name || '').slice(0, 24) || 'Friend',
+        avatar: window.Profile.sanitize(x.avatar), role: Object.prototype.hasOwnProperty.call(ROLES, x.role) ? x.role : null,
+      }));
+      if (lobby.is('joining')) {
+        log('joined the lobby');
+        $('join-btn').disabled = false;
+        lobby.send('JOINED');
+        show('step-lobby');
+      }
+      const go = m.go && typeof m.go === 'object' && /^[A-Z0-9]{6}$/.test(String(m.go.code || '')) ? { code: m.go.code } : null;
+      if (go && lobby.is('open')) { L.go = go; L.readySent = false; lobby.send('START'); onGo(); }
+      else if (!go && lobby.is('starting')) { L.go = null; lobby.send('CANCEL'); afterCancel(); }
+      renderLobby();
+      return;
+    }
+    if (m.t === 'lobby-full') { failLobbyJoin('That lobby already has two people in it. Ask your friend for a fresh code.'); return; }
+    if (m.t === 'lobby-ready') { guideJoin(); return; }
+    if (m.t === 'lobby-done') { L.doneByPeer = true; return; }
+    if (m.t === 'lobby-bye') hostGone();
+  }
+  function failLobbyJoin(text) {
+    log(`lobby join failed: ${text}`);
+    leaveLobby();
+    $('join-btn').disabled = false;
+    show('step-join');
+    setStatus($('join-status'), text, 'bad');
+  }
+  function hostGone() {
+    if (L.doneByPeer && lobby.is('starting')) { finishLobby(); return; } // they went on to the session
+    const host = L.members.find((x) => x.id === 'host');
+    const who = (host && host.name) || 'Your friend';
+    log('lobby closed by its creator');
+    const wasStarting = lobby.is('starting');
+    leaveLobby(true);
+    if (wasStarting && !S.ended) teardown();
+    S.role = null;
+    $('role-note').hidden = false;
+    $('role-note').textContent = `${who} closed the lobby.`;
+    show('step-role');
+  }
+
+  // ---- both sides ----
+  function pickRole(role) {
+    if (!lobby.is('open')) return;
+    const want = myRole() === role ? null : role; // click your own role again to drop it
+    if (L.host) setRole(L.me, want);
+    else lobbySend(L.conn, { t: 'lobby-role', role: want });
+  }
+  function startPressed() {
+    if (!lobby.is('open') || !canStart()) return;
+    if (L.host) requestStart();
+    else { lobbySend(L.conn, { t: 'lobby-start' }); lobbyNote('Starting…', 'busy'); }
+  }
+  function lobbyCancel() {
+    if (L.host) cancelStart();
+    else lobbySend(L.conn, { t: 'lobby-cancel' });
+  }
+  // Start was pressed (here or on the other computer).
+  function onGo() {
+    const player = holderOf('player');
+    log(`lobby: starting (${myRole()})`);
+    if (myRole() === 'player') {
+      lobbyNote('Pick your game to start.', 'busy');
+      L.picking = true;
+      openSourceDialog('lobby');
+    } else {
+      lobbyNote(`Waiting for ${(player && player.name) || 'the player'} to pick their game…`, 'busy');
+    }
+  }
+  // Player: the game was picked.
+  function lobbyPicked(src) {
+    L.picking = false;
+    if (!lobby.is('starting') || !L.go) return;
+    const guide = holderOf('guide');
+    startSharing(src, { code: L.go.code, lobby: (guide && guide.name) || 'your friend' });
+  }
+  // Guide: the player's session code is live, join it.
+  function guideJoin() {
+    if (!lobby.is('starting') || !L.go || myRole() !== 'guide') return;
+    const player = holderOf('player');
+    const name = (player && player.name) || 'your friend';
+    lobbyNote(`Connecting to ${name}…`, 'busy');
+    joinFriend(L.go.code, { rejoinUntil: Date.now() + 30000, friend: name, lobby: true });
+  }
+  // Start was called off (the player closed the picker, or the join failed).
+  function afterCancel() {
+    L.readySent = false;
+    if (L.picking) { L.picking = false; if ($('source-dialog').open) $('source-dialog').close(); }
+    if (!S.ended) teardown();
+    S.role = null;
+    show('step-lobby');
+    renderLobby();
+  }
+  // This computer's session is live: the lobby has done its job.
+  function finishLobby() {
+    if (!lobby.is('starting')) return;
+    log('session started from the lobby, closing the lobby');
+    lobbyToOthers({ t: 'lobby-done' });
+    closeLobbyLinks(400);
+    lobby.send('LIVE');
+    resetLobbyState();
+  }
+  session.subscribe(({ to }) => {
+    if (!lobby.is('starting')) return;
+    if (to === 'host.waiting' && myRole() === 'player' && !L.readySent && L.go && S.code === L.go.code) {
+      L.readySent = true;
+      log('lobby: session code is live, telling the guide');
+      lobbyToOthers({ t: 'lobby-ready' });
+    }
+    if (to === 'host.live' || to === 'viewer.watching') finishLobby();
+  });
+  // Leave on purpose (Leave button, End, a new lobby). quiet: the other side already left.
+  function leaveLobby(quiet) {
+    if (lobby.is('idle') && !L.peer) return;
+    if (!quiet) lobbyToOthers({ t: 'lobby-bye' });
+    if (L.picking && $('source-dialog').open) { L.picking = false; $('source-dialog').close(); }
+    closeLobbyLinks(quiet ? 0 : 300);
+    lobby.send('RESET');
+    resetLobbyState();
+  }
+  function closeLobbyLinks(delay) {
+    const conns = [...L.conns.values(), L.conn].filter(Boolean);
+    const peer = L.peer;
+    const finish = () => {
+      for (const c of conns) { try { c.close(); } catch { /* ignore */ } }
+      try { if (peer) peer.destroy(); } catch { /* ignore */ }
+    };
+    if (delay) setTimeout(finish, delay); else finish();
+  }
+  function resetLobbyState() {
+    L.timers.forEach(clearTimeout);
+    clearInterval(L.ping);
+    Object.assign(L, {
+      peer: null, code: null, host: false, me: null, members: [], conns: new Map(), conn: null, heard: new Map(), go: null,
+      picking: false, readySent: false, doneByPeer: false, note: null, timers: [], ping: null,
+    });
+    renderLobby();
+  }
+  // Both sides ping every 2 s; 12 s of silence means the other side is gone.
+  function startLobbyPing() {
+    clearInterval(L.ping);
+    L.ping = setInterval(() => {
+      if (lobby.is('idle')) return;
+      lobbyToOthers({ t: 'lobby-ping' });
+      const now = Date.now();
+      if (L.host) { for (const [id, at] of [...L.heard]) if (now - at > 12000) { log('lobby guest went quiet'); dropGuest(id); } }
+      else if (L.conn && L.conn.open && now - (L.heard.get('host') || now) > 12000) { log('lobby went quiet'); hostGone(); }
+    }, 2000);
+  }
+  // My name or avatar changed while in the lobby.
+  function lobbyProfileChanged() {
+    if (lobby.is('idle')) return;
+    if (L.host) { const m = memberOf(L.me); if (m) { m.name = S.name; m.avatar = S.avatar; } sendLobbyState(); }
+    else lobbySend(L.conn, lobbyHello());
+  }
+  function toastLobby(text) { if (!$('step-lobby').hidden) toast(text); }
+
+  function renderLobby() {
+    if (!$('step-lobby')) return;
+    const on = !lobby.is('idle');
+    if (!on) return;
+    const n = L.members.length;
+    const full = n >= LOBBY_MAX;
+    const starting = lobby.is('starting');
+    $('lobby-title').textContent = starting ? 'Starting the session' : full ? 'Pick your roles' : 'Waiting for your friend';
+    $('lobby-invite').hidden = full;
+    const code = lobby.is('opening', 'joining') ? '' : L.code;
+    const box = $('lobby-code');
+    box.replaceChildren();
+    for (let i = 0; i < 6; i++) {
+      const c = document.createElement('span');
+      c.className = code && code[i] ? 'otp-cell' : 'otp-cell empty';
+      c.textContent = (code && code[i]) || '·';
+      box.appendChild(c);
+    }
+    $('lobby-share').disabled = !code;
+    $('lobby-copy-code').disabled = !code;
+    // role cards
+    for (const role of Object.keys(ROLES)) {
+      const card = $(`role-${role}`);
+      const holder = holderOf(role);
+      const mine = !!holder && holder.id === L.me;
+      const taken = !!holder && !mine;
+      card.classList.toggle('mine', mine);
+      card.classList.toggle('taken', taken);
+      card.setAttribute('aria-checked', String(mine));
+      card.disabled = taken || !lobby.is('open');
+      const who = card.querySelector('[data-who]');
+      who.replaceChildren();
+      if (holder) who.append(window.Profile.render(holder.avatar, holder.name, 24), document.createTextNode(mine ? 'You' : holder.name));
+      card.querySelector('[data-state]').textContent = mine ? 'Your role' : taken ? `${holder.name} picked this` : starting ? '' : 'Click to pick';
+    }
+    // who's in
+    $('lobby-count').textContent = `${n}/${LOBBY_MAX}`;
+    const list = $('lobby-members');
+    list.replaceChildren();
+    const ordered = [...L.members].sort((a, b) => (a.id === L.me ? -1 : b.id === L.me ? 1 : 0));
+    for (const m of ordered) {
+      const row = document.createElement('div');
+      row.className = 'lobby-member';
+      row.appendChild(window.Profile.render(m.avatar, m.name, 32));
+      const txt = document.createElement('div');
+      txt.className = 'person-text';
+      const nm = document.createElement('div');
+      nm.className = 'person-name';
+      nm.textContent = m.name;
+      if (m.id === L.me) { const y = document.createElement('span'); y.className = 'you-tag'; y.textContent = 'You'; nm.appendChild(y); }
+      const r = document.createElement('div');
+      r.className = 'person-role';
+      r.textContent = m.role ? ROLES[m.role] : 'Picking a role…';
+      txt.append(nm, r);
+      row.appendChild(txt);
+      list.appendChild(row);
+    }
+    for (let i = n; i < LOBBY_MAX; i++) {
+      const row = document.createElement('div');
+      row.className = 'lobby-member empty';
+      const slot = document.createElement('span');
+      slot.className = 'slot';
+      row.append(slot, document.createTextNode(lobby.is('opening') ? 'Getting a code…' : 'Waiting for a friend to join…'));
+      list.appendChild(row);
+    }
+    // start + hint
+    $('lobby-start').disabled = !lobby.is('open') || !canStart();
+    let hint = { text: '', kind: '' };
+    if (L.note) hint = L.note;
+    else if (lobby.is('opening')) hint = { text: 'Getting a code…', kind: 'busy' };
+    else if (!full) hint = { text: 'Copy the invite link and send it to your friend. They join you here.', kind: '' };
+    else if (!myRole()) hint = { text: 'Pick a role. One of you plays, the other guides.', kind: '' };
+    else if (!canStart()) hint = { text: 'Waiting for your friend to pick the other role…', kind: 'busy' };
+    else hint = { text: 'Ready. Either of you can start the session.', kind: 'good' };
+    setStatus($('lobby-status'), hint.text, hint.kind);
+  }
+
+  document.querySelectorAll('.role-card[data-role]').forEach((b) => b.addEventListener('click', () => pickRole(b.dataset.role)));
+  $('lobby-start').addEventListener('click', startPressed);
+  $('lobby-leave').addEventListener('click', () => { leaveLobby(); if (!S.ended) teardown(); S.role = null; show('step-role'); });
+  $('lobby-share').addEventListener('click', async () => {
+    if (!L.code) return;
+    await bridge.copy(inviteText(L.code));
+    log('lobby invite copied');
+    flashCopied($('lobby-share'), 'Copied! Paste it in Discord', 1800);
+  });
+  $('lobby-copy-code').addEventListener('click', async () => {
+    if (!L.code) return;
+    await bridge.copy(L.code);
+    flashCopied($('lobby-copy-code'));
+  });
+  $('source-dialog').addEventListener('close', () => {
+    // The player closed the picker without picking: back to the lobby for both.
+    if (pickerMode === 'lobby' && L.picking) { L.picking = false; log('lobby: player closed the picker'); lobbyCancel(); }
+  });
+
+  // =====================================================================
   // wiring
   // =====================================================================
   $('name').value = S.name;
@@ -2470,12 +2955,14 @@
       pendingInviteCode = null;
       show('step-join');
       $('join-code').value = c;
-      joinFriend(c);
+      joinLobby(c);
       return;
     }
     show('step-role');
   });
-  $('go-share').addEventListener('click', () => { $('role-note').hidden = true; openSourceDialog('start'); });
+  $('go-lobby').addEventListener('click', () => createLobby(0));
+  // Share without a lobby (resume after an update; the Electron smoke test).
+  S.pickSource = () => openSourceDialog('start');
   $('go-join').addEventListener('click', () => {
     $('role-note').hidden = true;
     show('step-join');
@@ -2487,9 +2974,9 @@
   function inviteText(code) {
     const base = S.info.inviteBase;
     if (base) {
-      return `Join my ${NAME} session! ${base}?code=${code}\n(Or open ${NAME} > Join a friend and enter code ${code})`;
+      return `Join my ${NAME} lobby! ${base}?code=${code}\n(Or open ${NAME} > Join a lobby and enter code ${code})`;
     }
-    return `Join my ${NAME} session! Open ${NAME} > Join a friend and enter code ${code}${S.info.downloadUrl ? `\nDon't have it? ${S.info.downloadUrl}` : ''}`;
+    return `Join my ${NAME} lobby! Open ${NAME} > Join a lobby and enter code ${code}${S.info.downloadUrl ? `\nDon't have it? ${S.info.downloadUrl}` : ''}`;
   }
   $('copy-invite').addEventListener('click', async () => {
     if (!S.code) return;
@@ -2597,14 +3084,14 @@
   $('sound').addEventListener('change', () => { try { localStorage.setItem('app.sound', String($('sound').checked)); } catch { /* ignore */ } });
   if (bridge.onToggleSound) bridge.onToggleSound(() => { setTimeout(() => { try { $('sound').checked = localStorage.getItem('app.sound') !== 'false'; } catch { /* ignore */ } }, 150); });
   if (bridge.onOverlayHidden) bridge.onOverlayHidden((hidden) => { $('overlay-hidden').hidden = !hidden; log(`overlay ${hidden ? 'hidden' : 'shown'} by hotkey`); });
-  $('join-form').addEventListener('submit', (ev) => { ev.preventDefault(); joinFriend($('join-code').value); });
+  $('join-form').addEventListener('submit', (ev) => { ev.preventDefault(); joinLobby($('join-code').value); });
   $('join-code').addEventListener('input', () => {
     const el = $('join-code');
     const v = cleanJoinCode(el.value);
     if (el.value !== v) el.value = v;
     renderJoinCells();
   });
-  $('join-back').addEventListener('click', () => { teardown(); show('step-role'); });
+  $('join-back').addEventListener('click', () => { leaveLobby(); teardown(); show('step-role'); });
   // "Are you sure?" before ending (it disconnects the other person).
   $('end').addEventListener('click', () => {
     const who = (S.peerProfile && S.peerProfile.name) || S.friend;
@@ -2630,6 +3117,7 @@
     const lines = [
       `${NAME} ${S.info.version} · ${S.info.platform}/${S.info.arch}`,
       `State: ${machineLine(session.snapshot(8))}`,
+      `State: ${machineLine(lobby.snapshot(8))}`,
       ...(mainState ? [`State: ${machineLine(mainState.update)}`, `State: ${machineLine(mainState.drawings)}`] : []),
       `Role: ${S.role || 'none'} · signaling: ${S.peer ? (S.peer.disconnected ? 'disconnected' : 'connected') : 'not started'}`,
       `Drawing link: ${S.conn ? (S.conn.open ? 'open' : 'not open') : 'none'}${S.conn && S.conn.peerConnection ? ` (ICE ${S.conn.peerConnection.iceConnectionState})` : ''}${S.lastHeard && S.conn ? ` · last heard ${Math.round((Date.now() - S.lastHeard) / 1000)} s ago` : ''}${S.peerHb ? ' · heartbeat on' : ''}${S.relinking ? ' · reconnecting' : ''} · video: ${S.call ? (S.call.open ? 'open' : 'pending') : 'none'}`,
@@ -2667,7 +3155,7 @@
     if (n) { S.name = n; store.set('app.name', n); $('name').value = n; }
     if (S.pendingAvatar) { S.avatar = S.pendingAvatar; store.set('app.avatar', S.avatar); }
     const changed = JSON.stringify([S.name, S.avatar]) !== before;
-    if (changed) { bumpProfile(); sendCtl(myProfileMsg()); }
+    if (changed) { bumpProfile(); sendCtl(myProfileMsg()); lobbyProfileChanged(); }
     renderChips();
     $('profile').close();
     log(changed ? 'profile saved; sent to friend' : 'profile unchanged');
@@ -2714,7 +3202,7 @@
   S.profileVer = store.get('app.profileVer', 0) || Date.now();
   S.avatar = window.Profile.sanitize(store.get('app.avatar', null));
   if (!S.avatar) { S.avatar = window.Profile.randomDefault(); store.set('app.avatar', S.avatar); }
-  window.Profile.picker($('avatar-picker-name'), () => S.avatar, (a) => { S.avatar = a; store.set('app.avatar', a); bumpProfile(); renderChips(); sendCtl(myProfileMsg()); });
+  window.Profile.picker($('avatar-picker-name'), () => S.avatar, (a) => { S.avatar = a; store.set('app.avatar', a); bumpProfile(); renderChips(); sendCtl(myProfileMsg()); lobbyProfileChanged(); });
 
   // Product name everywhere in the page comes from brand.json.
   document.title = NAME;
@@ -2731,6 +3219,11 @@
       showNotice(`Got an invite (${code}). End your current session first, then click the link again.`);
       return;
     }
+    if (code === L.code && !lobby.is('idle')) return; // already in that lobby
+    if (lobby.is('open', 'starting')) {
+      showNotice(`Got an invite (${code}). Leave this lobby first, then click the link again.`);
+      return;
+    }
     if (!S.name) {
       pendingInviteCode = code;
       show('step-name');
@@ -2739,7 +3232,7 @@
     }
     show('step-join');
     $('join-code').value = code;
-    joinFriend(code);
+    joinLobby(code);
   }
   if (bridge.onInvite) bridge.onInvite(handleInvite);
 
@@ -2924,7 +3417,7 @@
     if (S.name) setTimeout(() => { if (!$('step-join').hidden || !S.maybeWelcome) return; S.maybeWelcome(); }, 600);
     if (!S.name) $('name').focus();
   })();
-  window.addEventListener('beforeunload', teardown);
+  window.addEventListener('beforeunload', () => { leaveLobby(); teardown(); });
 
   window.__app = S; // for tests
 })();

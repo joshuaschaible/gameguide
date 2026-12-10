@@ -149,22 +149,60 @@
     <div id="avatar-picker-name"></div>
   </section>
 
-  <!-- 2. role -->
+  <!-- 2. home: start or join a lobby -->
   <section id="step-role" class="step" hidden>
-    <p class="eyebrow">Pick your part</p>
-    <h1>What do you want to do?</h1>
+    <p class="eyebrow">Let's play</p>
+    <h1>Start or join a lobby</h1>
     <p id="role-note" class="note" hidden></p>
     <div class="cards">
-      <button id="go-share" class="card">
-        <span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-gamepad"/></svg></span>
-        <strong>Share my game</strong>
-        <span>I'm playing. My friend watches and draws on my screen.</span>
+      <button id="go-lobby" class="card">
+        <span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></span>
+        <strong>Start a lobby</strong>
+        <span>Get a code to invite your friend. You pick who plays and who guides once you're both in.</span>
       </button>
       <button id="go-join" class="card">
-        <span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span>
-        <strong>Join a friend</strong>
-        <span>I have a code. I'll watch and point things out.</span>
+        <span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg></span>
+        <strong>Join a lobby</strong>
+        <span>I have a code or an invite link from a friend.</span>
       </button>
+    </div>
+  </section>
+
+  <!-- 3a. lobby: who's in, pick roles, start together -->
+  <section id="step-lobby" class="step lobby" hidden>
+    <p class="eyebrow">Lobby</p>
+    <h1 id="lobby-title">Waiting for your friend</h1>
+    <div id="lobby-invite" class="lobby-invite">
+      <div class="lobby-invite-text">
+        <p class="lobby-invite-label">Invite code</p>
+        <div id="lobby-code" class="code otp-display"></div>
+      </div>
+      <div class="lobby-invite-actions">
+        <button id="lobby-share" class="primary" title="Copies a message with a link. Paste it in Discord, a text, anywhere."><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg>Copy invite link</button>
+        <button id="lobby-copy-code" class="ghost small"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>Copy code</button>
+      </div>
+    </div>
+    <p class="lobby-label">Pick your role</p>
+    <div class="cards lobby-roles" role="radiogroup" aria-label="Your role">
+      <button id="role-player" class="card role-card" data-role="player" role="radio" aria-checked="false">
+        <span class="role-top"><span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-gamepad"/></svg></span><span class="role-who" data-who></span></span>
+        <strong>Player</strong>
+        <span>Shares their game. Gets guided.</span>
+        <span class="role-state" data-state></span>
+      </button>
+      <button id="role-guide" class="card role-card" data-role="guide" role="radio" aria-checked="false">
+        <span class="role-top"><span class="card-icon"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><span class="role-who" data-who></span></span>
+        <strong>Guide</strong>
+        <span>Watches and draws on the player's game.</span>
+        <span class="role-state" data-state></span>
+      </button>
+    </div>
+    <p class="lobby-label">In the lobby <span id="lobby-count" class="lobby-count"></span></p>
+    <div id="lobby-members" class="lobby-members"></div>
+    <p id="lobby-status" class="status"></p>
+    <div class="row gap lobby-foot">
+      <button id="lobby-leave" class="ghost"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>Leave lobby</button>
+      <button id="lobby-start" class="primary" disabled>Start session<svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
     </div>
   </section>
 
@@ -196,7 +234,7 @@
 
   <!-- 3c. join -->
   <section id="step-join" class="step" hidden>
-    <p class="eyebrow">Join a friend</p>
+    <p class="eyebrow">Join a lobby</p>
     <h1>Enter your friend's code</h1>
     <form id="join-form" class="row join-form">
       <div class="otp" id="join-otp">
@@ -226,16 +264,16 @@
 
 <dialog id="welcome" class="welcome">
   <div class="slide" data-slide="0">
-    <div class="slide-icon"><svg class="ic" aria-hidden="true"><use href="#i-gamepad"/></svg></div>
-    <h2>Share your game</h2>
-    <p>Click <b>Share my game</b> and pick your game from the list. <span data-brand></span> puts the likely game first.</p>
-    <p>Then click <b>Copy invite link</b> and paste it to your friend in Discord or a text.</p>
+    <div class="slide-icon"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></div>
+    <h2>Meet in a lobby</h2>
+    <p>Click <b>Start a lobby</b>, then <b>Copy invite link</b> and paste it to your friend in Discord or a text.</p>
+    <p>Got an invite link? Just click it. <span data-brand></span> opens and joins the lobby by itself. Got a code instead? Click <b>Join a lobby</b>.</p>
   </div>
   <div class="slide" data-slide="1" hidden>
-    <div class="slide-icon"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg></div>
-    <h2>Join a friend</h2>
-    <p>Got an invite link? Just click it. <span data-brand></span> opens and joins by itself.</p>
-    <p>Got a code instead? Click <b>Join a friend</b> and type the 6 letters and numbers.</p>
+    <div class="slide-icon"><svg class="ic" aria-hidden="true"><use href="#i-gamepad"/></svg></div>
+    <h2>Pick who plays</h2>
+    <p>In the lobby, one of you picks <b>Player</b> (shares their game) and the other picks <b>Guide</b> (watches and draws).</p>
+    <p>Then click <b>Start session</b>. The player picks their game; <span data-brand></span> puts the likely game first.</p>
   </div>
   <div class="slide" data-slide="2" hidden>
     <div class="slide-icon"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></div>
@@ -380,6 +418,7 @@
 <script src="profile.js"></script>
 <script src="fsm.js"></script>
 <script src="session-machine.js"></script>
+<script src="lobby-machine.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
