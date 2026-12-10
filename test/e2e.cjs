@@ -89,6 +89,8 @@ const stub = (name) => `
   note('code', code);
   check('player phase: host.waiting', await phase(player) === 'host.waiting');
   check('invite + shown while waiting for a friend', await player.evaluate(() => !document.getElementById('invite-wrap').hidden));
+  const chip0 = await player.evaluate(() => [!document.getElementById('conn').hidden, document.getElementById('conn-btn').classList.contains('sig-none'), document.getElementById('source-name').textContent]);
+  check('source chip shows before a friend joins, bars grey', chip0[0] && chip0[1] && chip0[2] === 'WARDOGS', JSON.stringify(chip0));
   await player.click('#invite-btn');
   await player.waitForTimeout(200);
   await player.screenshot({ path: '/tmp/claude-0/ui-share-invite.png', clip: { x: 500, y: 0, width: 700, height: 280 } });
@@ -148,6 +150,8 @@ const stub = (name) => `
   const pv3 = await pv();
   check('streamer preview resumes in front', pv3.playing && !pv3.pausedLabel, JSON.stringify(pv3));
   await player.screenshot({ path: '/tmp/claude-0/ui-share-preview.png' });
+  await player.click('#conn-btn');
+  check('source menu offers Change source + Hide preview to the streamer', await player.evaluate(() => !document.getElementById('source-actions').hidden));
   await player.click('#preview-toggle');
   await player.waitForTimeout(300);
   const po = await player.evaluate(() => ({ placeholder: !document.getElementById('preview-off').hidden, decoding: !!document.getElementById('preview-video').srcObject }));
@@ -297,6 +301,7 @@ const stub = (name) => `
   check('player sees sending stats', /^Sending: \d+×\d+/.test(qs), qs);
   // live change: 720p / 30fps / vp9 setting
   // video settings now live in the source picker's quality panel
+  await player.click('#conn-btn');
   await player.click('#change-source');
   await player.waitForSelector('#dialog-sources .pick:not(.skel)');
   await player.click('.picker-gear[title="Stream quality"]');
@@ -309,9 +314,10 @@ const stub = (name) => `
   check('quality change from the picker is saved', q720.res === '720' && q720.fps === 30, JSON.stringify(q720));
   check('player pipeline readout', /^Frames per second: captured/.test(await player.textContent('#q-pipe')));
   check('source label + overlay target follow the window', await player.textContent('#source-name') === 'WARDOGS' && await player.evaluate(() => window.__overlay && window.__overlay.id === 'window:111:0'));
-  const vs = await friend.evaluate(() => [!document.getElementById('viewing').hidden, document.getElementById('viewing-name').textContent]);
-  check('viewer sees what is shared', vs[0] && vs[1] === 'WARDOGS', JSON.stringify(vs));
+  const vs = await friend.evaluate(() => [!document.getElementById('conn').hidden, document.getElementById('source-name').textContent, document.getElementById('source-actions').hidden]);
+  check('viewer sees what is shared (no source actions)', vs[0] && vs[1] === 'WARDOGS' && vs[2], JSON.stringify(vs));
   // switch to whole screen mid-stream
+  await player.click('#conn-btn');
   await player.click('#change-source');
   await player.waitForSelector('#dialog-sources .pick:not(.skel)');
   await player.click('#dialog-sources [data-tab=screen]');
@@ -322,7 +328,7 @@ const stub = (name) => `
   const fv2 = await friend.evaluate(() => document.getElementById('video').videoHeight);
   check('friend video follows the switch (720p setting from above)', fv2 === 720, String(fv2));
   check('overlay moves to the screen', await player.evaluate(() => window.__overlay && window.__overlay.kind === 'screen'));
-  check('viewer label follows the switch', await friend.textContent('#viewing-name') === 'Whole screen'); await friend.screenshot({ path: '/tmp/claude-0/ui-viewer-bar.png', clip: { x: 0, y: 0, width: 1200, height: 60 } });
+  check('viewer label follows the switch', await friend.textContent('#source-name') === 'Whole screen'); await friend.screenshot({ path: '/tmp/claude-0/ui-viewer-bar.png', clip: { x: 0, y: 0, width: 1200, height: 60 } });
   // a still game screen (no new frames for 14 s): not a freeze, nothing should flash or rebuild
   const friendLogBefore = await friend.evaluate(() => window.__app.log.length);
   const playerLogBefore = await player.evaluate(() => window.__app.log.length);
@@ -336,6 +342,7 @@ const stub = (name) => `
   };
   check('a still game screen is not treated as a freeze', !still.friendSawPaused && !still.rebuildAsked && !still.captureRestarted, JSON.stringify(still));
   // switch back to the game window, then simulate the game recreating its window
+  await player.click('#conn-btn');
   await player.click('#change-source');
   await player.waitForSelector('#dialog-sources .pick:not(.skel)');
   await player.click('#dialog-sources [data-tab=window]');

@@ -103,18 +103,13 @@
     for (const s of STEPS) $(s).hidden = s !== id;
     $('end').hidden = S.ended;
     $('tools').hidden = id !== 'step-watch';
-    $('share-tools').hidden = id !== 'step-share';
     updateInviteBtn();
-    $('preview-toggle').hidden = id !== 'step-share';
     document.body.classList.toggle('watching', id === 'step-watch' || id === 'step-share');
     if (id !== 'step-watch' && $('react-menu')) $('react-menu').hidden = true;
     renderChips();
     updateConn();
     showViewing();
     document.body.classList.toggle('viewer-mode', id === 'step-watch');
-    // Viewer: the streamer's avatar sits left of what they're sharing.
-    if (id === 'step-watch') { if ($('people').parentElement.id !== 'viewer-left') $('viewer-left').insertBefore($('people'), $('viewing')); }
-    else if ($('people').parentElement.id === 'viewer-left') $('invite-wrap').before($('people'));
     if (S.previewReady) updatePreview();
   }
   // Who's here: overlapping avatars; hover or click shows a list with names,
@@ -231,11 +226,11 @@
     if (S.role === 'share' && S.source) m.src = { name: String(S.source.name || '').slice(0, 80), kind: S.source.kind };
     return m;
   }
+  // Viewer: the source chip names what the streamer is sharing.
   function showViewing() {
-    const src = S.role === 'join' && S.peerSource;
-    const on = !!src && !$('step-watch').hidden;
-    $('viewing').hidden = !on;
-    if (on) $('viewing-name').textContent = src.name || (src.kind === 'screen' ? 'Whole screen' : 'Shared window');
+    if (S.role !== 'join' || $('step-watch').hidden) return;
+    const src = S.peerSource;
+    $('source-name').textContent = !src ? 'Connecting…' : src.name || (src.kind === 'screen' ? 'Whole screen' : 'Shared window');
   }
   function bumpProfile() { S.profileVer = Date.now(); store.set('app.profileVer', S.profileVer); }
   // Control messages go on every open path (drawing link + video connection).
@@ -687,7 +682,8 @@
     b.classList.remove('sig-good', 'sig-ok', 'sig-poor', 'sig-none', 'has-issue');
     b.classList.add(`sig-${shown}`);
     if (S.role === 'share' && connIssueText()) b.classList.add('has-issue');
-    const t = `Connection: ${LEVEL_TEXT[shown]}${S.role === 'share' && connIssueText() ? ' (click for details)' : ''}`;
+    const what = S.role === 'share' ? 'Connection and source' : 'Connection';
+    const t = `${what}: ${LEVEL_TEXT[shown]}${S.role === 'share' && connIssueText() ? ' (click for details)' : ''}`;
     if (b.dataset.tip !== undefined) b.dataset.tip = t; else b.title = t;
     if (!$('conn-menu').classList.contains('open')) return;
     fillConnMenu();
@@ -702,20 +698,29 @@
     $('conn-issue-text').textContent = problem;
     const grid = $('conn-grid');
     grid.replaceChildren();
-    const rows = S.connRows && S.connRows.length ? S.connRows : [['Video', 'Starting…']];
+    const live = connLive();
+    const rows = !live ? [['Friend', S.role === 'share' ? 'Not joined yet' : 'Connecting…']]
+      : S.connRows && S.connRows.length ? S.connRows : [['Video', 'Starting…']];
     for (const [k, v] of rows) {
       const dt = document.createElement('dt'); dt.textContent = k;
       const dd = document.createElement('dd'); dd.textContent = v;
       grid.append(dt, dd);
     }
-    $('refresh-video').hidden = S.role !== 'join';
-    $('conn-restart').hidden = S.role !== 'share';
+    $('source-actions').hidden = S.role !== 'share';
+    $('refresh-video').hidden = S.role !== 'join' || !live;
+    $('conn-restart').hidden = S.role !== 'share' || !live;
   }
-  // Connection button: visible while a friend is connected.
+  function connLive() {
+    return !S.ended && (S.role === 'join' ? !$('step-watch').hidden : S.role === 'share' && !!S.call);
+  }
+  // Source chip (what's shared + signal bars): visible for the whole session, in both modes.
+  // The bars stay grey until a friend is connected.
   function updateConn() {
-    const live = !S.ended && (S.role === 'join' ? !$('step-watch').hidden : S.role === 'share' && !!S.call);
-    $('conn').hidden = !live;
-    if (!live) { $('conn-menu').classList.remove('open'); setSignal('none'); }
+    const inSession = !S.ended && (S.role === 'join' ? !$('step-watch').hidden : S.role === 'share' && !$('step-share').hidden);
+    $('conn').hidden = !inSession;
+    if (!inSession) $('conn-menu').classList.remove('open');
+    if (!connLive()) setSignal('none');
+    else if ($('conn-menu').classList.contains('open')) fillConnMenu();
   }
 
   const r0 = (n) => (n == null ? '–' : Math.round(n));
@@ -2101,10 +2106,10 @@
     previewOff = !!off;
     store.set('app.previewOff', previewOff);
     const b = $('preview-toggle');
-    b.setAttribute('aria-pressed', previewOff ? 'true' : 'false');
-    b.dataset.tip = previewOff ? 'Show my stream preview' : 'Hide my stream preview (saves resources)';
-    b.removeAttribute('title');
-    b.querySelector('use').setAttribute('href', previewOff ? '#i-eye-slash' : '#i-eye');
+    b.setAttribute('aria-checked', previewOff ? 'true' : 'false');
+    b.title = previewOff ? '' : 'Saves CPU and GPU. Your friend still sees your stream.';
+    b.querySelector('span').textContent = previewOff ? 'Show my preview' : 'Hide my preview';
+    b.querySelector('use').setAttribute('href', previewOff ? '#i-eye' : '#i-eye-slash');
     if (previewOff) previewMarks.apply({ t: 'clear' });
     log(`stream preview ${previewOff ? 'hidden' : 'shown'}`);
     updatePreview();
@@ -2136,7 +2141,7 @@
   window.addEventListener('blur', updatePreview);
   document.addEventListener('visibilitychange', updatePreview);
   setInterval(updatePreview, 1000); // picks up a new capture after Change source / Restart stream
-  $('preview-toggle').addEventListener('click', () => setPreviewOff(!previewOff));
+  $('preview-toggle').addEventListener('click', () => { closeMenus(); setPreviewOff(!previewOff); });
   $('preview-show').addEventListener('click', () => setPreviewOff(false));
   if (previewOff) setPreviewOff(true);
   S.previewReady = true;
@@ -2513,7 +2518,7 @@
     await bridge.copy(S.code);
     flashCopied($('copy-code-2'));
   });
-  $('change-source').addEventListener('click', () => openSourceDialog('switch'));
+  $('change-source').addEventListener('click', () => { closeMenus(); openSourceDialog('switch'); });
 
 
   // First-run walkthrough
@@ -2878,7 +2883,7 @@
   }
 
   // ---------- tooltips for icon-only buttons (instead of the slow native ones) ----------
-  const TIP_SEL = '.icon-btn, .add-person, .picker-gear, .me-btn';
+  const TIP_SEL = '.icon-btn, .add-person, .picker-gear, .me-btn, #conn-btn';
   const tipEl = $('tip');
   let tipFor = null;
   let tipTimer = null;
@@ -2891,7 +2896,7 @@
     if (t) { // take over the title so the native bubble never shows
       el.dataset.tip = t;
       el.removeAttribute('title');
-      if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', t);
+      if (!el.getAttribute('aria-label') && el.id !== 'conn-btn') el.setAttribute('aria-label', t); // the source chip keeps its visible name
     }
     const text = el.dataset.tip;
     hideTip();

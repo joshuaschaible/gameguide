@@ -40,8 +40,31 @@
 </svg>
 <header class="top">
   <div class="top-left">
-    <div id="viewer-left" class="viewer-left">
-    <div id="viewing" class="viewing" hidden title="What your friend is sharing"><svg class="ic" aria-hidden="true"><use href="#i-monitor"/></svg><span id="viewing-name"></span></div></div>
+    <!-- what's being shared + connection strength, the same in both modes; click for details or to change source -->
+    <div id="conn" class="pop-wrap source-wrap" hidden>
+      <button id="conn-btn" class="tool source-btn sig sig-none" aria-haspopup="true" aria-expanded="false" title="Connection">
+        <svg class="bars" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect class="b1" x="3" y="15" width="4" height="6" rx="1"/><rect class="b2" x="10" y="10" width="4" height="11" rx="1"/><rect class="b3" x="17" y="4" width="4" height="17" rx="1"/></svg>
+        <span id="source-name" class="source-name"></span>
+        <span class="caret"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>
+      </button>
+      <div id="conn-menu" class="popover conn-menu">
+        <div id="source-actions" class="menu-group">
+          <button id="change-source" class="menu-item" role="menuitem"><svg class="ic" aria-hidden="true"><use href="#i-app-window"/></svg><span>Change source</span></button>
+          <button id="preview-toggle" class="menu-item" role="menuitemcheckbox" aria-checked="false"><svg class="ic" aria-hidden="true"><use href="#i-eye-slash"/></svg><span>Hide my preview</span></button>
+        </div>
+        <div class="pop-head"><span class="pop-title">Connection</span><span id="conn-level" class="conn-level"></span></div>
+        <div id="conn-issue" class="conn-issue" hidden><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><p id="conn-issue-text"></p></div>
+        <dl id="conn-grid" class="conn-grid"></dl>
+        <span id="watch-status" hidden></span>
+        <div class="conn-actions">
+          <button id="refresh-video" class="menu-item" role="menuitem" title="Ask for a fresh video connection"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh video</span></button>
+          <button id="conn-restart" class="menu-item" role="menuitem" title="Fresh capture + fresh video connection. Your friend stays connected."><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span>Restart stream</span></button>
+          <button id="conn-details" class="menu-item" role="menuitem"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>Troubleshooting details</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="top-center">
     <!-- drawing tools: shown here while watching -->
     <div id="tools" class="tools" hidden>
       <div id="tool-wrap" class="pop-wrap">
@@ -76,11 +99,6 @@
       </div>
       <button id="clear" class="tool" hidden title="Erase all marks (E)"><svg class="ic" aria-hidden="true"><use href="#i-eraser"/></svg>Erase</button>
     </div>
-    <!-- streamer controls: shown here while sharing -->
-    <div id="share-tools" class="tools" hidden>
-      <button id="change-source" class="tool source-btn" title="Change what you're sharing"><svg class="ic" aria-hidden="true"><use href="#i-monitor"/></svg><span id="source-name" class="source-name"></span> <span class="caret"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></span></button>
-      <button id="preview-toggle" class="icon-btn" hidden title="Hide my stream preview (saves resources)" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
-    </div>
   </div>
   <div class="top-right">
     <div id="people" class="pop-wrap people" hidden>
@@ -97,22 +115,6 @@
         <div class="pop-actions">
           <button id="copy-invite-2" class="primary small">Copy invite link</button>
           <button id="copy-code-2" class="ghost small">Copy code</button>
-        </div>
-      </div>
-    </div>
-    <div id="conn" class="pop-wrap" hidden>
-      <button id="conn-btn" class="icon-btn sig sig-none" aria-haspopup="true" aria-expanded="false" title="Connection">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="b1" x="3" y="15" width="4" height="6" rx="1"/><rect class="b2" x="10" y="10" width="4" height="11" rx="1"/><rect class="b3" x="17" y="4" width="4" height="17" rx="1"/></svg>
-      </button>
-      <div id="conn-menu" class="popover conn-menu">
-        <div class="pop-head"><span class="pop-title">Connection</span><span id="conn-level" class="conn-level"></span></div>
-        <div id="conn-issue" class="conn-issue" hidden><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><p id="conn-issue-text"></p></div>
-        <dl id="conn-grid" class="conn-grid"></dl>
-        <span id="watch-status" hidden></span>
-        <div class="conn-actions">
-          <button id="refresh-video" class="ghost" title="Ask for a fresh video connection"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>Refresh video</button>
-          <button id="conn-restart" class="ghost" title="Fresh capture + fresh video connection. Your friend stays connected."><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>Restart stream</button>
-          <button id="conn-details" class="ghost"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>Troubleshooting details</button>
         </div>
       </div>
     </div>
